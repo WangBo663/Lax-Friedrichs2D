@@ -1,0 +1,5 @@
+method,run,nx,mach,t_end,stable,steps,message,rho_min,p_min,density_tv,oscillation,score
+lax_friedrichs,0,400,2.0,2.0,True,3599,1.6666666666666667,2.415136560198941,1.136694113146319e-06,3706.602713010398,3706.602713010398,37066.09882810541
+maccormack,0,400,2.0,0.000707587107233031,False,1,negative density or pressure,nan,nan,nan,inf,inf
+maccormack_viscous,0,400,2.0,0.003795008296778884,False,7,negative density or pressure,nan,nan,nan,inf,inf
+shasta,0,400,2.0,0.000707587107233031,False,1,negative density or pressure,nan,nan,nan,inf,inf

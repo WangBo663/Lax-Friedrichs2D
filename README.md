@@ -48,14 +48,15 @@ The 2D code keeps the same six initial-boundary-value tests as the 1D reference 
 | 5 | Explosion between two walls | [-0.5, 0.5] x [-0.5, 0.5] | both | three runs at `t_end = 0.01, 0.1, 0.2`, `nx = 200, ny = 50` |
 | 6 | Shu–Osher entropy-wave interaction | [0, 1] x [0, 1] | none | `(300, 30, 0.4, 0.178, --)` |
 
-Tests 7-9 are genuine 2D Riemann problems taken from Liska & Wendroff (2001), and test 10 is the homework Case 18 (see below).
+Tests 7-9 are genuine 2D Riemann problems taken from Liska & Wendroff (2001), test 10 is the homework Case 18, and test 11 is the Noh problem (see below).
 
 | # | Name | Domain | BC | Default `(nx, ny, cfl, t_end)` |
 | --- | --- | --- | --- | --- |
-| 7 | Liska & Wendroff case 3 (S,S,S,S) | [0, 1]² | none | `(200, 200, 0.9, 0.3)` |
-| 8 | Liska & Wendroff case 4 (S,S,S,S) | [0, 1]² | none | `(200, 200, 0.9, 0.25)` |
-| 9 | Implosion diamond | [0, 0.3]² | all | `(150, 150, 0.4, 0.045)` — late stage `T = 2.5` |
-| 10 | **Homework Case 18** (four-quadrant shock + contact) | [0, 1]² | none | `(300, 300, 0.4, 0.2)` |
+| 7 | Liska & Wendroff case 3 (S,S,S,S) | [0, 1]² | none | `(400, 400, 0.9, 0.3)` |
+| 8 | Liska & Wendroff case 4 (S,S,S,S) | [0, 1]² | none | `(400, 400, 0.9, 0.25)` |
+| 9 | Implosion diamond | [0, 0.3]² | all | `(400, 400, 0.4, 0.045)` — late stage `T = 2.5` |
+| 10 | **Homework Case 18** (four-quadrant shock + contact) | [0, 1]² | none | `(400, 400, 0.4, 0.2)` |
+| 11 | **Noh problem** (γ = 5/3 implosion) | [0, 1]² | noh | `(400, 400, 0.4, 2.0)` |
 
 End times for tests 2 and 4 are derived from the Rankine–Hugoniot relations (`shock_relations` in `Euler2D.py`), so the wave configuration is the intended one for any Mach number. With `rho = p = 1` ahead of the shock, the incident shock speed is `C = M*sqrt(gamma)`, the wall sits at `x = 0.5`, and the reflected shock travels back at speed `Wr = rho2*u2/(rho5-rho2)`:
 
@@ -80,10 +81,32 @@ The post-shock state follows from the Rankine–Hugoniot relations for a Mach-3 
     p_1   = (2 gamma M^2 - (gamma-1)) / (gamma+1)  = 10.33333
     u_1   = (2 a / (gamma+1)) (M - 1/M)            = 2.62937
 
-Boundary conditions are zero-gradient (outflow) on all four sides, exactly as for cases 3 and 4 — there is no wall. The default run uses a **300×300** grid and `T = 0.2`; use `--case18-nx 300 1000` to run the two resolutions and produce the grid-convergence comparison.
+Boundary conditions are zero-gradient (outflow) on all four sides, exactly as for cases 3 and 4 — there is no wall. The default run uses a **400×400** grid and `T = 0.2`; use `--case18-nx 400 1000` to run the two resolutions and produce the grid-convergence comparison.
 
 ```bash
 py ./Euler2D.py --test 10 --method all --no-show
+```
+
+### Test 11 — Noh problem (Liska & Wendroff sec. 4.5)
+
+A classic strong-shock test for an ideal gas with **γ = 5/3**.  Cold gas
+(`p = 1e-6`) at unit density flows radially inward toward the origin at unit
+speed; an infinite-strength circular shock reflects from the origin.  On the
+quadrant `[0,1]²`:
+
+- initial state: `rho = 1`, `p = 1e-6`, `u = -x/r`, `v = -y/r` (with `r = sqrt(x²+y²)`);
+- boundaries: reflecting (symmetry) at `x = 0` and `y = 0`, exact inflow
+  (`rho = 1 + t/r`, `u = -x/r`, `v = -y/r`, `p = 1e-6`) at `x = 1` and `y = 1`;
+- exact solution: shock at `r = t/3`; behind it `rho = 16`, `p = 16/3`, `u = 0`;
+  ahead of it `rho = 1 + t/r`.
+
+The default run is 400×400 to `T = 2`.  **This is the hardest case in the
+suite**: the near-zero internal energy means only `lax_friedrichs` survives; the
+MacCormack family all fail within one step (negative pressure), matching the
+paper's remark that CFLF (Lax–Friedrichs) was best among its ten schemes.
+
+```bash
+py ./Euler2D.py --test 11 --method all --no-show
 ```
 
 ### Boundary tag per test
@@ -96,6 +119,7 @@ The 1D code applies per-test rules in a single `apply_bc`; the 2D code mirrors t
 | `right` | reflecting wall on the right edge only | test 4 |
 | `both` | reflecting walls on both edges in x | test 5 |
 | `all` | reflecting walls on all four sides | test 9 (implosion) |
+| `noh` | reflecting at x=0/y=0, exact inflow at x=1/y=1 | test 11 (Noh) |
 
 A reflecting wall inverts the normal momentum in the ghost cell (`U[1, :, 0] = -U[1, :, 1]` for the left wall, the opposite index for the right wall; `U[2, 0, :] = -U[2, 1, :]` for the `all` tag's y walls) and copies the density, the tangential momentum and the energy. This is the 2D analogue of the 1D `if test_case in (4, 5): U[:, -1] = U[:, -2]; U[1, -1] = -U[1, -2]` rule.
 
@@ -107,7 +131,7 @@ Requires `numpy` and `matplotlib`:
 pip install numpy matplotlib
 ```
 
-Run directly. The program prompts for a test number (`1`-`10`, press Enter for the default `3`), then saves a PNG and opens a plot window when the computation finishes:
+Run directly. The program prompts for a test number (`1`-`11`, press Enter for the default `3`), then saves a PNG and opens a plot window when the computation finishes:
 
 ```bash
 python Euler2D.py
@@ -211,12 +235,12 @@ py ./Euler2D.py --test 6 --method shasta --cfl 0.4
 **Test 7-9, the Liska & Wendroff 2D Riemann problems.** Each test is a genuine 2D problem with four quadrant states; the figures use the paper's presentation (pressure colour map, density contours, velocity arrows):
 
 ```bash
-py ./Euler2D.py --test 7 --method lax_friedrichs --nx 200 --ny 200
-py ./Euler2D.py --test 8 --method lax_friedrichs --nx 200 --ny 200
-py ./Euler2D.py --test 9 --method lax_friedrichs --nx 150 --ny 150
+py ./Euler2D.py --test 7 --method lax_friedrichs --nx 400 --ny 400
+py ./Euler2D.py --test 8 --method lax_friedrichs --nx 400 --ny 400
+py ./Euler2D.py --test 9 --method lax_friedrichs --nx 400 --ny 400
 ```
 
-Use `--nx 400 --ny 400` to reproduce the paper's 400×400 resolution. The implosion's late stage (the jet along the axes) needs `--t-end 2.5`.
+The default is the paper's 400×400 resolution. The implosion's late stage (the jet along the axes) needs `--t-end 2.5`.
 
 **Test 10, homework Case 18.** A four-quadrant shock + contact Riemann problem (see above). One picture per resolution, so a finer second run never overwrites the first:
 
@@ -224,10 +248,25 @@ Use `--nx 400 --ny 400` to reproduce the paper's 400×400 resolution. The implos
 py ./Euler2D.py --test 10 --method all --no-show
 ```
 
+**Test 11, Noh problem.** The hardest case; only Lax–Friedrichs survives:
+
+```bash
+py ./Euler2D.py --test 11 --method all --no-show
+```
+
+**Viscosity sweep for tests 7 / 9 / 10.** Compare `maccormack_viscous` with
+several `b` values side by side:
+
+```bash
+py ./Euler2D.py --test 7  --b-sweep 1.0 0.5 0.1 0.05 2.0 --no-show
+py ./Euler2D.py --test 9  --b-sweep 1.0 0.5 0.1 0.05 2.0 --no-show
+py ./Euler2D.py --test 10 --b-sweep 1.0 0.5 0.1 0.05 2.0 --no-show
+```
+
 produces
 
 ```
-outputs/test10_comparison_nx300.png
+outputs/test10_comparison_nx400.png
 outputs/test10_comparison_nx1000.png
 outputs/test10_grid_convergence.png
 outputs/test10_comparison.csv
@@ -280,8 +319,9 @@ for n in 1 2 3 4 5 6; do python Euler2D.py --test $n --no-show; done
 | `--t-end` | per-test | one or more final times; defaults are derived from the shock relations |
 | `--mach` | per-test | Mach number for tests 1, 2 and 4 |
 | `--b` | `1.0` | artificial-viscosity coefficient of equation (41) |
+| `--b-sweep` | off | tests 7/9/10 only: run `maccormack_viscous` for each listed `b` and plot them side by side |
 | `--case18-mode` | `contact` | deprecated; kept for backward compatibility and ignored (Case 18 is a fixed four-quadrant problem) |
-| `--case18-nx` | `300` | test 10 only: list of square grid sizes; more than one additionally writes `test10_grid_convergence.png` |
+| `--case18-nx` | `400` | test 10 only: list of square grid sizes; more than one additionally writes `test10_grid_convergence.png` |
 | `--scan-viscosity` | off | scan `b in [0, 0.2, 0.5, 1.0, 1.5, 2.0]` and select the best physical case |
 | `--no-limiter` | off | switch the SHASTA limiter off, reproducing the unlimited case discussed in the paper |
 | `--no-show` | off | save the figure without opening a window, suitable for batch runs |
@@ -301,7 +341,7 @@ The diagnostics reproduce the theoretical values. For test 4 at `M = 2` the theo
 
 For test 1 at `M = 2` the post-shock Mach number is `0.5774`; `maccormack` gives `0.5774`, while `lax_friedrichs` gives `0.5737` and `maccormack_viscous` gives `0.5766`, reflecting their stronger dissipation.
 
-Stability on the 2D test suite (per-test default CFL: `0.4` for tests 1-6, 9, 10; `0.9` for tests 7 and 8; `b = 1.0`):
+Stability on the 2D test suite (per-test default CFL: `0.4` for tests 1-6, 9, 10, 11; `0.9` for tests 7 and 8; `b = 1.0`):
 
 | Test | LF | MC | MC_visc | SHASTA |
 | --- | :---: | :---: | :---: | :---: |
@@ -315,8 +355,9 @@ Stability on the 2D test suite (per-test default CFL: `0.4` for tests 1-6, 9, 10
 | 8 | stable | stable | stable | stable |
 | 9 | stable | **fails** (step 6) | stable | stable |
 | 10 | stable | **fails** | stable | stable |
+| 11 | stable | **fails** (step 1) | **fails** (step 1) | **fails** (step 1) |
 
-**41 / 48** combinations are stable (10 tests x 4 schemes, with test 5 contributing three end times, so 48 runs in total; each test uses its own default CFL). Every remaining instability is the bare `maccormack` scheme, and the five failing cases do not share a single mechanism — see "Why the bare MacCormack fails" below for the measurements. In every failure the *pressure* goes negative first while the density stays positive; Lax–Friedrichs and `maccormack_viscous` survive every test in the suite, and SHASTA survives every test as well.
+**42 / 52** combinations are stable (11 tests x 4 schemes, with test 5 contributing three end times, so 52 runs in total; each test uses its own default CFL). Every remaining instability is the bare `maccormack` scheme (except on the Noh problem, where `maccormack_viscous` and `shasta` also fail), and the failing cases do not share a single mechanism — see "Why the bare MacCormack fails" below for the measurements. In every failure the *pressure* goes negative first while the density stays positive; Lax–Friedrichs and `maccormack_viscous` survive every test in the suite, and SHASTA survives every test as well.
 
 **SHASTA now survives every test in the suite**, because the FCT limiter restores the monotonicity that the bare MacCormack loses at a strong discontinuity. Test 7 (Liska case 3) used to fail at step 18; the cause was the lower clamp on the FCT diffusion factor, not the case itself — see "the clamp on the FCT diffusion factor" below. It now runs to completion in 281 steps.
 

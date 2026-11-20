@@ -45,6 +45,12 @@ GAMMA = 1.4
 EPS = 1.0e-12
 
 
+def default_gamma(test_case: int) -> float:
+    """Per-test specific heat ratio.  The Noh problem (test 11) uses gamma = 5/3;
+    all other tests use the ideal-gas value 1.4."""
+    return 5.0 / 3.0 if test_case == 11 else GAMMA
+
+
 # ---------------------------------------------------------------------------
 # Config and result containers
 # ---------------------------------------------------------------------------
@@ -64,6 +70,9 @@ class SimulationConfig:
     # verbatim initial condition of the assignment, "shock" adds the M = 3
     # incident shock that makes the wall-reflection flow field exist.
     case18_mode: str = "contact"
+    # Per-test specific heat ratio.  The Noh problem (test 11) uses gamma = 5/3;
+    # every other test uses the default 1.4.
+    gamma: float = GAMMA
 
 
 @dataclass
@@ -77,6 +86,7 @@ class SimulationResult:
     steps: int
     stable: bool
     message: str = ""
+    gamma: float = GAMMA
 
 
 # ---------------------------------------------------------------------------
@@ -97,7 +107,7 @@ def domain_2d_for_test(test_case: int, nx: int, ny: int) -> tuple[np.ndarray, np
     Liska & Wendroff (2001): cases 3 and 4 live on the square (0, 1)^2 and the
     implosion diamond on the quarter box (0, 0.3)^2 (section 4.7 of the paper).
     """
-    if test_case in (7, 8, 10):
+    if test_case in (7, 8, 10, 11):
         return np.linspace(0.0, 1.0, nx), np.linspace(0.0, 1.0, ny)
     if test_case == 9:
         return np.linspace(0.0, 0.3, nx), np.linspace(0.0, 0.3, ny)
@@ -182,19 +192,10 @@ def default_nx(test_case: int) -> int:
         return 300
     if test_case == 5:
         return 200
-    if test_case == 9:
-        # The implosion needs square cells and at least ~150 cells across the
-        # diamond half-width for the reflected-wave structure to be visible.
-        return 150
-    if test_case in (7, 8):
-        # Liska & Wendroff present 400x400; 200x200 keeps one U array at
-        # ~0.6 MB and the solver peak under ~300 MB on a 16 GB laptop.
-        # Pass --nx 400 to reproduce the paper's resolution.
-        return 200
-    if test_case == 10:
-        # Homework Case 18 runs a grid-convergence study at 300x300 and
-        # 1000x1000; 300 is the cheap first pass.
-        return 300
+    if test_case in (7, 8, 9, 10, 11):
+        # Advisor: all 2D cases (Liska Riemann problems, implosion, Case 18,
+        # Noh) at the paper's 400x400 resolution.
+        return 400
     return 300
 
 
@@ -208,7 +209,7 @@ def default_cfl(test_case: int) -> float:
     when the time step is too large — the 1D scheme has no second
     direction to confuse the predictor/corrector.
     """
-    if test_case in (1, 2, 3, 4, 5, 6, 9, 10):
+    if test_case in (1, 2, 3, 4, 5, 6, 9, 10, 11):
         return 0.4
     return 0.9
 
@@ -234,6 +235,8 @@ def default_end_time(test_case: int, mach: float = 2.0) -> float:
         return 0.045    # implosion early stage; late stage is T = 2.5 (pass --t-end 2.5)
     if test_case == 10:
         return 0.2      # homework Case 18: T = 0.2 (assignment default)
+    if test_case == 11:
+        return 2.0      # Noh problem (Liska & Wendroff sec. 4.5)
     return 0.2
 
 
@@ -245,15 +248,15 @@ def default_runs(test_case: int) -> list[tuple[int, int, float, float, float]]:
     """
     nx = default_nx(test_case)
     cfl = default_cfl(test_case)
-    # Tests 7-10 are genuine 2D problems on a square: ny = nx keeps the cells
+    # Tests 7-11 are genuine 2D problems on a square: ny = nx keeps the cells
     # square as in the reference figures.
-    if test_case in (7, 8, 9):
+    if test_case in (7, 8, 9, 11):
         return [(nx, nx, cfl, default_end_time(test_case, 2.0), 2.0)]
     if test_case == 10:
-        # Homework Case 18.  A single 300x300 grid is enough for the
-        # assignment's figure; use "--case18-nx 300 1000" to bring the
+        # Homework Case 18.  A single 400x400 grid is enough for the
+        # assignment's figure; use "--case18-nx 400 1000" to bring the
         # grid-convergence study back and write test10_grid_convergence.png.
-        return [(300, 300, cfl, default_end_time(test_case, 2.0), 3.0)]
+        return [(nx, nx, cfl, default_end_time(test_case, 2.0), 3.0)]
     # Test 6's x interval [0,1] is small, so we keep ny modest (≈ nx/10) to
     # fit the 2D array in memory on a typical laptop.
     if test_case == 6:
@@ -277,10 +280,11 @@ def boundary_kind(test_case: int) -> str:
     per test so that a future change to one test never silently mutates
     another test's boundary.
 
-    - "none":   zero-gradient on every side (tests 1, 2, 3, 6)
+    - "none":   zero-gradient on every side (tests 1, 2, 3, 6, 7, 8, 10)
     - "right":  reflecting wall on the right edge only (test 4)
     - "both":   reflecting walls on both edges in x (test 5)
-    - "all":    reflecting walls on all four sides (only via --reflect all)
+    - "all":    reflecting walls on all four sides (test 9, implosion)
+    - "noh":    reflecting at x=0/y=0, exact inflow at x=1/y=1 (test 11)
     """
     return {
         1: "none",   # left wall: zero-gradient (free outflow)
@@ -293,6 +297,7 @@ def boundary_kind(test_case: int) -> str:
         8: "none",   # Liska case 4: open square
         9: "all",    # implosion: reflecting walls on all four sides (sec. 4.7)
         10: "none",  # homework Case 18: four-quadrant Riemann problem, open square
+        11: "noh",   # Noh problem: symmetry at x=0/y=0, exact inflow at x=1/y=1
     }.get(test_case, "none")
 
 
@@ -514,8 +519,20 @@ def init_test_2d(test_case: int, x: np.ndarray, y: np.ndarray,
         mask = lower_y[:, None] & ~left_x[None, :]
         rho[mask] = 1.0 / 3.0
 
+    elif test_case == 11:
+        # Noh problem (Liska & Wendroff sec. 4.5), gamma = 5/3.  Cold gas
+        # (p = 1e-6) at rho = 1 flows radially inward toward the origin at unit
+        # speed.  On the quadrant [0,1]^2: u = -x/r, v = -y/r with r = sqrt(x^2+y^2).
+        # An infinite-strength circular shock reflects from the origin; behind it
+        # rho = 16, p = 16/3, u = 0; the shock speed is 1/3.
+        r = np.sqrt(x[None, :] ** 2 + y[:, None] ** 2)
+        r = np.maximum(r, EPS)              # avoid 0/0 at the origin
+        p.fill(1.0e-6)
+        u[...] = -x[None, :] / r
+        v[...] = -y[:, None] / r
+
     else:
-        raise ValueError("test_case must be 7, 8, 9 or 10 for genuine 2D problems")
+        raise ValueError("test_case must be 7, 8, 9, 10 or 11 for genuine 2D problems")
 
     return rho, u, v, p
 
@@ -536,8 +553,50 @@ def _strip_ghost(U_ghost: np.ndarray) -> np.ndarray:
     return U_ghost[:, 1:-1, 1:-1].copy()
 
 
-def apply_ghost_bc(U: np.ndarray, test_case: int) -> np.ndarray:
+def apply_ghost_bc(U: np.ndarray, test_case: int, time: float = 0.0,
+                   gamma: float = GAMMA, x: np.ndarray | None = None,
+                   y: np.ndarray | None = None) -> np.ndarray:
     kind = boundary_kind(test_case)
+
+    if kind == "noh":
+        # Noh problem (gamma = 5/3).  Symmetry (reflecting) at x = 0 and y = 0;
+        # exact inflow at x = 1 and y = 1.  The exact ahead-of-shock state is
+        # rho = 1 + t/r, u = -x/r, v = -y/r, p = 1e-6, evaluated at the boundary.
+        # x = 0 (column 0): reflecting -> flip x-momentum.
+        U[:, 1:-1, 0] = U[:, 1:-1, 1]
+        U[1, 1:-1, 0] = -U[1, 1:-1, 1]
+        # y = 0 (row 0): reflecting -> flip y-momentum.
+        U[:, 0, :] = U[:, 1, :]
+        U[2, 0, :] = -U[2, 1, :]
+        # x = 1 (column -1): exact inflow for each physical y.
+        yc = y.ravel()
+        rr = np.sqrt(1.0 + yc * yc)
+        rho_in = 1.0 + time / rr
+        u_in = -1.0 / rr
+        v_in = -yc / rr
+        p_in = np.full_like(rr, 1.0e-6)
+        U[0, 1:-1, -1] = rho_in
+        U[1, 1:-1, -1] = rho_in * u_in
+        U[2, 1:-1, -1] = rho_in * v_in
+        U[3, 1:-1, -1] = p_in / (gamma - 1.0) + 0.5 * rho_in * (u_in * u_in + v_in * v_in)
+        # y = 1 (row -1): exact inflow for each physical x.
+        xc = x.ravel()
+        rr = np.sqrt(1.0 + xc * xc)
+        rho_in = 1.0 + time / rr
+        u_in = -xc / rr
+        v_in = -1.0 / rr
+        p_in = np.full_like(rr, 1.0e-6)
+        U[0, -1, 1:-1] = rho_in
+        U[1, -1, 1:-1] = rho_in * u_in
+        U[2, -1, 1:-1] = rho_in * v_in
+        U[3, -1, 1:-1] = p_in / (gamma - 1.0) + 0.5 * rho_in * (u_in * u_in + v_in * v_in)
+        # Corners: copy the nearest physical cell.
+        U[:, 0, 0] = U[:, 1, 1]
+        U[:, 0, -1] = U[:, 1, -2]
+        U[:, -1, 0] = U[:, -2, 1]
+        U[:, -1, -1] = U[:, -2, -2]
+        return U
+
     # x = -0.5 wall (column 0)
     if kind == "all":
         U[:, 1:-1, 0] = U[:, 1:-1, 1]
@@ -614,7 +673,8 @@ def lax_friedrichs_step(U: np.ndarray, dx: float, dy: float, dt: float,
 
 def maccormack_step(U: np.ndarray, dx: float, dy: float, dt: float,
                     gamma: float = GAMMA, test_case: int = 3,
-                    viscosity_b: float = 0.0) -> np.ndarray:
+                    viscosity_b: float = 0.0, time: float = 0.0,
+                    x: np.ndarray | None = None, y: np.ndarray | None = None) -> np.ndarray:
     """2D MacCormack predictor/corrector, equations (38)-(39) of the article.
 
     With viscosity_b > 0 the explicit smoothing term of equation (41) is added to the
@@ -643,7 +703,7 @@ def maccormack_step(U: np.ndarray, dx: float, dy: float, dt: float,
         - lam_x * (F[:, 1:-1, 2:] - F[:, 1:-1, 1:-1])
         - lam_y * (G[:, 2:, 1:-1] - G[:, 1:-1, 1:-1])
     )
-    apply_ghost_bc(scratch, test_case)
+    apply_ghost_bc(scratch, test_case, time, gamma, x, y)
 
     Fp = flux_x(scratch, gamma)
     Gp = flux_y(scratch, gamma)
@@ -756,7 +816,8 @@ def _limited_differences_2d_ghosted(field: np.ndarray) -> tuple[np.ndarray, np.n
 
 def shasta_step(U: np.ndarray, dx: float, dy: float, dt: float,
                 gamma: float = GAMMA, test_case: int = 3,
-                use_limiter: bool = True) -> np.ndarray:
+                use_limiter: bool = True, time: float = 0.0,
+                x: np.ndarray | None = None, y: np.ndarray | None = None) -> np.ndarray:
     """2D SHASTA / FCT: MacCormack transport + strong diffusion + limited anti-diffusion.
 
     The diffusion factor is the textbook 0.5*lambda*(1-lambda), clamped from below at
@@ -806,9 +867,10 @@ def shasta_step(U: np.ndarray, dx: float, dy: float, dt: float,
     The strong and the anti-diffusion now cover exactly the same cells, so
     they cancel in smooth regions and the FCT keeps the solution monotone.
     """
-    transported = maccormack_step(U, dx, dy, dt, gamma, test_case, viscosity_b=0.0)
+    transported = maccormack_step(U, dx, dy, dt, gamma, test_case, viscosity_b=0.0,
+                                  time=time, x=x, y=y)
     transported_ghost = _add_ghost(_strip_ghost(transported))
-    apply_ghost_bc(transported_ghost, test_case)
+    apply_ghost_bc(transported_ghost, test_case, time, gamma, x, y)
 
     nu_diff = max(0.5 * (dt / dx) * (1.0 - dt / dx), 1.0 / 12.0)
 
@@ -827,7 +889,7 @@ def shasta_step(U: np.ndarray, dx: float, dy: float, dt: float,
     diffused_phys = (_strip_ghost(transported_ghost)
                       + nu_diff * (lap_x[:, 1:-1, 1:-1] + lap_y[:, 1:-1, 1:-1]))
     diffused_ghost = _add_ghost(diffused_phys)
-    apply_ghost_bc(diffused_ghost, test_case)
+    apply_ghost_bc(diffused_ghost, test_case, time, gamma, x, y)
 
     if use_limiter:
         limX, limY = _limited_differences_2d_ghosted(diffused_ghost)
@@ -855,17 +917,21 @@ METHODS: tuple[str, ...] = (
 
 
 def step_for(method: str, U: np.ndarray, dx: float, dy: float, dt: float,
-             gamma: float, config: SimulationConfig) -> np.ndarray:
+             gamma: float, config: SimulationConfig, time: float = 0.0,
+             x: np.ndarray | None = None, y: np.ndarray | None = None) -> np.ndarray:
     """Advance one time step with the selected scheme."""
     test_case = config.test_case
     if method == "lax_friedrichs":
         return lax_friedrichs_step(U, dx, dy, dt, gamma, test_case)
     if method == "maccormack":
-        return maccormack_step(U, dx, dy, dt, gamma, test_case, viscosity_b=0.0)
+        return maccormack_step(U, dx, dy, dt, gamma, test_case, viscosity_b=0.0,
+                               time=time, x=x, y=y)
     if method == "maccormack_viscous":
-        return maccormack_step(U, dx, dy, dt, gamma, test_case, viscosity_b=config.viscosity_b)
+        return maccormack_step(U, dx, dy, dt, gamma, test_case, viscosity_b=config.viscosity_b,
+                               time=time, x=x, y=y)
     if method == "shasta":
-        return shasta_step(U, dx, dy, dt, gamma, test_case, use_limiter=config.shasta_limiter)
+        return shasta_step(U, dx, dy, dt, gamma, test_case, use_limiter=config.shasta_limiter,
+                           time=time, x=x, y=y)
     raise ValueError(f"unknown method: {method}")
 
 
@@ -929,22 +995,23 @@ def build_overview_figure(output_dir: Path, show: bool = False) -> Path:
 
 def advance(config: SimulationConfig, method: str) -> SimulationResult:
     """Integrate one test problem and return a result instead of crashing on failure."""
-    if config.test_case in (7, 8, 9, 10):
+    gamma = config.gamma
+    if config.test_case in (7, 8, 9, 10, 11):
         x, y = domain_2d_for_test(config.test_case, config.nx, config.ny)
         rho_init, u_init, v_init, p_init = init_test_2d(
-            config.test_case, x, y, GAMMA, config.case18_mode, config.mach
+            config.test_case, x, y, gamma, config.case18_mode, config.mach
         )
     else:
         x = domain_for_test(config.test_case, config.nx)
         y = np.linspace(-0.5, 0.5, config.ny)
         rho_init, u_init, v_init, p_init, _ = init_test(
-            config.test_case, x, config.ny, GAMMA, config.mach
+            config.test_case, x, config.ny, gamma, config.mach
         )
     dx = x[1] - x[0]
     dy = y[1] - y[0]
-    U_phys = prim2cons(rho_init, u_init, v_init, p_init, GAMMA)
+    U_phys = prim2cons(rho_init, u_init, v_init, p_init, gamma)
     U = _add_ghost(U_phys)
-    apply_ghost_bc(U, config.test_case)
+    apply_ghost_bc(U, config.test_case, time=0.0, gamma=gamma, x=x, y=y)
 
     end_time = config.t_end if config.t_end is not None else default_end_time(config.test_case, config.mach)
     time = 0.0
@@ -952,24 +1019,24 @@ def advance(config: SimulationConfig, method: str) -> SimulationResult:
 
     while time < end_time - 1.0e-14:
         U_phys_now = _strip_ghost(U)
-        if not is_physical(U_phys_now, GAMMA):
+        if not is_physical(U_phys_now, gamma):
             return SimulationResult(method, x, y, U_phys_now, rho_init, time, steps,
-                                    False, "negative density or pressure")
-        rho, u, v, p = cons2prim(U_phys_now, GAMMA)
+                                    False, "negative density or pressure", gamma)
+        rho, u, v, p = cons2prim(U_phys_now, gamma)
         # 2D CFL: dt <= cfl / (|u|/dx + |v|/dy + a*(1/dx+1/dy))
-        signal = np.abs(u) / dx + np.abs(v) / dy + np.sqrt(np.maximum(GAMMA * p / rho, EPS)) * (1.0 / dx + 1.0 / dy)
+        signal = np.abs(u) / dx + np.abs(v) / dy + np.sqrt(np.maximum(gamma * p / rho, EPS)) * (1.0 / dx + 1.0 / dy)
         dt = min(config.cfl / float(np.max(signal)), end_time - time)
-        U_next = step_for(method, U, dx, dy, dt, GAMMA, config)
-        apply_ghost_bc(U_next, config.test_case)
+        U_next = step_for(method, U, dx, dy, dt, gamma, config, time=time, x=x, y=y)
+        apply_ghost_bc(U_next, config.test_case, time=time + dt, gamma=gamma, x=x, y=y)
         U_phys_next = _strip_ghost(U_next)
-        if not is_physical(U_phys_next, GAMMA):
+        if not is_physical(U_phys_next, gamma):
             return SimulationResult(method, x, y, U_phys_next, rho_init, time + dt, steps + 1,
-                                    False, "negative density or pressure")
+                                    False, "negative density or pressure", gamma)
         U = U_next
         time += dt
         steps += 1
 
-    return SimulationResult(method, x, y, _strip_ghost(U), rho_init, time, steps, True)
+    return SimulationResult(method, x, y, _strip_ghost(U), rho_init, time, steps, True, gamma)
 
 
 # ---------------------------------------------------------------------------
@@ -977,7 +1044,7 @@ def advance(config: SimulationConfig, method: str) -> SimulationResult:
 # ---------------------------------------------------------------------------
 def quality_metrics(result: SimulationResult) -> dict[str, float]:
     """Resolution/oscillation indicators without pretending to have an exact solution."""
-    rho, _, _, p = cons2prim(result.U, GAMMA)
+    rho, _, _, p = cons2prim(result.U, result.gamma)
     if not result.stable:
         return {"rho_min": float("nan"), "p_min": float("nan"),
                 "density_tv": float("nan"), "oscillation": float("inf"),
@@ -1543,16 +1610,91 @@ def plot_time_grid(results_by_time: list[tuple[float, list[SimulationResult]]],
     plt.close(fig)
 
 
+def plot_noh_2d(results: list[SimulationResult], output: Path, test_case: int,
+                show: bool = True) -> None:
+    """Noh problem: density colour map + velocity arrows, and a density-vs-radius
+    scatter against the exact solution (Liska & Wendroff figs. 25-26)."""
+    valid = [r for r in results if r.stable]
+    if not valid:
+        return
+    result = valid[0]
+    rho, u, v, _ = cons2prim(result.U, result.gamma)
+    r = np.sqrt(result.x[None, :] ** 2 + result.y[:, None] ** 2)
+    t = result.time
+    fig, axes = plt.subplots(1, 2, figsize=(13, 5.6), constrained_layout=True)
+
+    ax = axes[0]
+    cf = ax.pcolormesh(result.x, result.y, rho, cmap="magma", shading="auto")
+    fig.colorbar(cf, ax=ax, shrink=0.8, label=r"$\rho$")
+    stride = max(1, result.x.size // 25)
+    ax.quiver(result.x[::stride], result.y[::stride],
+              u[::stride, ::stride], v[::stride, ::stride],
+              color="white", width=0.004, scale=8.0)
+    ax.set_title(f"{result.method}  (t = {t:.3g})")
+    ax.set_xlabel("x")
+    ax.set_ylabel("y")
+    ax.set_aspect("equal")
+
+    ax = axes[1]
+    ax.scatter(r.ravel(), rho.ravel(), s=3, alpha=0.4, label="numerical")
+    r_exact = np.linspace(EPS, float(np.sqrt(2.0)), 500)
+    rho_exact = np.where(r_exact < t / 3.0, 16.0, 1.0 + t / r_exact)
+    ax.plot(r_exact, rho_exact, "r-", lw=1.5, label="exact")
+    ax.set_xlabel("radius r")
+    ax.set_ylabel(r"$\rho$")
+    ax.set_ylim(0.0, 18.0)
+    ax.legend(loc="best", fontsize=8)
+    ax.grid(True, alpha=0.3)
+
+    fig.suptitle("Noh problem — density field and density vs radius", fontsize=13)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(output, dpi=150)
+    if show:
+        plt.show()
+    plt.close(fig)
+
+
+def plot_b_sweep(results: list[SimulationResult], output: Path, test_case: int,
+                 show: bool = True) -> None:
+    """One pressure-map + density-contour panel per viscosity coefficient b."""
+    valid = [r for r in results if r.stable]
+    n = len(valid)
+    cols = min(n, 3)
+    rows = (n + cols - 1) // cols
+    fig, axes = plt.subplots(rows, cols, figsize=(6 * cols, 5 * rows),
+                             squeeze=False, constrained_layout=True)
+    for index, result in enumerate(valid):
+        ax = axes[index // cols][index % cols]
+        rho, _, _, p = cons2prim(result.U, result.gamma)
+        cf = ax.pcolormesh(result.x, result.y, p, cmap="magma", shading="auto")
+        fig.colorbar(cf, ax=ax, shrink=0.85, label="pressure")
+        levels = np.linspace(float(np.min(rho)), float(np.max(rho)), 25)
+        ax.contour(result.x, result.y, rho, levels=levels, colors="cyan",
+                   linewidths=0.4, alpha=0.7)
+        ax.set_title(result.method, fontsize=10)
+        ax.set_xlabel("x")
+        ax.set_ylabel("y")
+        ax.set_aspect("equal")
+    for leftover in range(n, rows * cols):
+        axes[leftover // cols][leftover % cols].axis("off")
+    fig.suptitle(f"Test {test_case} — maccormack_viscous, viscosity b sweep", fontsize=13)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(output, dpi=150)
+    if show:
+        plt.show()
+    plt.close(fig)
+
+
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="2D Euler: Lax-Friedrichs, MacCormack and SHASTA/FCT")
     parser.add_argument(
-        "--test", type=int, default=None, choices=range(1, 11),
+        "--test", type=int, default=None, choices=range(1, 12),
         help="Test number: 1-6 original coursework, 7-10 Liska & Wendroff 2D Riemann "
-             "problems (7=case 3, 8=case 4, 9=implosion, 10=homework Case 18). "
-             "Prompts interactively when omitted.",
+             "problems (7=case 3, 8=case 4, 9=implosion, 10=homework Case 18, "
+             "11=Noh problem). Prompts interactively when omitted.",
     )
     parser.add_argument("--method", choices=[*METHODS, "all"], default="all")
     parser.add_argument(
@@ -1575,6 +1717,11 @@ def parse_args() -> argparse.Namespace:
                         help="Mach number for tests 1, 2 and 4 (default: per-test sweep)")
     parser.add_argument("--b", type=float, default=1.0,
                         help="Artificial-viscosity coefficient b of equation (41)")
+    parser.add_argument(
+        "--b-sweep", type=float, nargs="+", default=None,
+        help="Tests 7/9/10 only: run maccormack_viscous for each b and plot them "
+             "side by side (e.g. --b-sweep 1.0 0.5 0.1 0.05 2.0)",
+    )
     parser.add_argument(
         "--case18-mode", choices=["contact", "shock"], default="contact",
         help="Deprecated; kept for backward compatibility and now ignored. Test 10 "
@@ -1613,7 +1760,7 @@ def parse_args() -> argparse.Namespace:
 
 def prompt_for_test_case() -> int:
     while True:
-        raw_value = input("Please enter the test number (1-10, press Enter for default 3): ").strip()
+        raw_value = input("Please enter the test number (1-11, press Enter for default 3): ").strip()
         if not raw_value:
             return 3
         try:
@@ -1621,9 +1768,9 @@ def prompt_for_test_case() -> int:
         except ValueError:
             print("Invalid input: please enter an integer between 1 and 10.")
             continue
-        if test_case in range(1, 11):
+        if test_case in range(1, 12):
             return test_case
-        print("Invalid input: the test number must be between 1 and 10.")
+        print("Invalid input: the test number must be between 1 and 11.")
 
 
 def main() -> None:
@@ -1681,6 +1828,25 @@ def main() -> None:
                 t_end = default_end_time(test_case, mach)
             run_specs.append((nx, ny, cfl, t_end, mach))
 
+    if args.b_sweep:
+        if test_case not in (7, 9, 10):
+            raise ValueError("--b-sweep is only supported for tests 7, 9 and 10")
+        nx, ny, cfl, t_end, mach = run_specs[0]
+        sweep_results = []
+        for b in args.b_sweep:
+            cfg = SimulationConfig(test_case, nx, ny, cfl, t_end, mach, b,
+                                   not args.no_limiter, args.case18_mode,
+                                   default_gamma(test_case))
+            res = advance(cfg, "maccormack_viscous")
+            res.method = f"b={b:g}"
+            sweep_results.append(res)
+            print(f"  b={b:g}: stable={res.stable} steps={res.steps} "
+                  f"rho_min={quality_metrics(res)['rho_min']:.4e}")
+        sweep_path = args.output_dir / f"test{test_case}_b_sweep.png"
+        plot_b_sweep(sweep_results, sweep_path, test_case, show=not args.no_show)
+        print(f"b-sweep plot saved to: {sweep_path}")
+        return
+
     methods = list(METHODS) if args.method == "all" else [args.method]
 
     rows: list[dict[str, float | str]] = []
@@ -1701,7 +1867,7 @@ def main() -> None:
 
         run_config = SimulationConfig(
             test_case, nx, ny, cfl, t_end, mach, args.b, not args.no_limiter,
-            args.case18_mode,
+            args.case18_mode, default_gamma(test_case),
         )
 
         if len(run_specs) > 1:
@@ -1745,7 +1911,7 @@ def main() -> None:
                 f"rho_min={metrics['rho_min']:.4e} p_min={metrics['p_min']:.4e} score={metrics['score']:.4e}"
             )
 
-        if test_case in (7, 8, 9):
+        if test_case in (7, 8, 9, 11):
             # Genuine 2D Riemann problems have no exact solution; the reference
             # comparison is visual (density contours over a pressure map).
             print("\n(no analytic diagnostics for this test — compare the contour "
@@ -1786,6 +1952,8 @@ def main() -> None:
             plot_case18_convergence(case18_grids, conv_path,
                                     show=not args.no_show)
             print(f"Plot saved to: {conv_path}")
+    elif test_case == 11:
+        plot_noh_2d(results_by_time[0][1], plot_path, test_case, show=not args.no_show)
     elif test_case in (7, 8, 9):
         plot_riemann_2d(results_by_time[0][1], plot_path, test_case, show=not args.no_show)
     elif len(results_by_time) > 1:
